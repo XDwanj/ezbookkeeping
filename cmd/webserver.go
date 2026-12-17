@@ -8,7 +8,6 @@ import (
 
 	"github.com/gin-contrib/cache"
 	"github.com/gin-contrib/cache/persistence"
-	"github.com/gin-contrib/gzip"
 	"github.com/gin-gonic/gin"
 	"github.com/gin-gonic/gin/binding"
 	"github.com/go-playground/validator/v10"
@@ -112,7 +111,7 @@ func startWebServer(c *core.CliContext) error {
 	}
 
 	if config.EnableGZip {
-		router.Use(gzip.Gzip(gzip.DefaultCompression))
+		router.Use(bindMiddleware(middlewares.GZip(config), config))
 	}
 
 	if v, ok := binding.Validator.Engine().(*validator.Validate); ok {
@@ -459,6 +458,7 @@ func startWebServer(c *core.CliContext) error {
 
 			// Transaction Templates
 			apiV1Route.GET("/transaction/templates/list.json", bindApi(api.TransactionTemplates.TemplateListHandler, config))
+			apiV1Route.GET("/transaction/templates/schedules/by_month.json", bindApi(api.TransactionTemplates.ScheduledTransactionMonthListHandler, config))
 			apiV1Route.GET("/transaction/templates/get.json", bindApi(api.TransactionTemplates.TemplateGetHandler, config))
 			apiV1Route.POST("/transaction/templates/add.json", bindApi(api.TransactionTemplates.TemplateCreateHandler, config))
 			apiV1Route.POST("/transaction/templates/modify.json", bindApi(api.TransactionTemplates.TemplateModifyHandler, config))

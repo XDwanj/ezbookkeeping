@@ -2,7 +2,7 @@ import moment from 'moment-timezone';
 import { type unitOfTime } from 'moment/moment';
 import 'moment-timezone/moment-timezone-utils';
 
-import { type JalaaliDate, toJalaali } from 'jalaali-js';
+import { type JalaaliDate, toJalaali, toGregorian, jalaaliMonthLength } from 'jalaali-js';
 
 import {
     itemAndIndex
@@ -15,6 +15,7 @@ import {
     type DateTimeUnit,
     type DateTimeSetObject,
     type DateTime,
+    type DateTimePart,
     type DateTimeFormatOptions,
     type TextualYearMonth,
     type TextualMonthDay,
@@ -30,6 +31,7 @@ import {
     type TimeDifference,
     type RecentMonthDateRange,
     type LocalizedRecentMonthDateRange,
+    type CalendarGridData,
     type WeekDayValue,
     type DateFormat,
     type TimeFormat,
@@ -81,6 +83,14 @@ type DateTimeTokenFormatFunction = (d: MomentDateTime, options: DateTimeFormatOp
 
 function getFixedTimezoneName(utcOffset: number): string {
     return `Fixed/Timezone${utcOffset}`;
+}
+
+function gregorianYearToBuddhistYear(gregorianYear: number): number {
+    return gregorianYear + 543;
+}
+
+function buddhistYearToGregorianYear(buddhistYear: number): number {
+    return buddhistYear - 543;
 }
 
 (function initFixedTimezone(): void {
@@ -139,7 +149,7 @@ class MomentDateTime implements DateTime {
 
     public getLocalizedCalendarYear(options: DateTimeFormatOptions): string {
         if (options && options.calendarType === CalendarType.Buddhist) {
-            return (this.instance.year() + 543).toString();
+            return gregorianYearToBuddhistYear(this.instance.year()).toString();
         } else if (options && options.calendarType === CalendarType.Chinese) {
             return this.getChineseDateInfo(options.chineseCalendarLocaleData)?.displayYear ?? '';
         } else if (options && options.calendarType === CalendarType.Persian) {
@@ -331,6 +341,12 @@ class MomentDateTime implements DateTime {
         return MomentDateTime.of(this.instance.clone().subtract(amount, unit));
     }
 
+    public getDayDifference(dateTime: DateTime): number {
+        const startDate = this.instance.clone().startOf('day');
+        const endDate = this.instance.clone().add(dateTime.getUnixTime() - this.getUnixTime(), 'seconds').startOf('day');
+        return endDate.diff(startDate, 'days');
+    }
+
     public set(value: DateTimeSetObject): DateTime {
         return MomentDateTime.of(this.instance.clone().set({
             year: value.year,
@@ -360,6 +376,54 @@ class MomentDateTime implements DateTime {
 
     public format(format: string, options: DateTimeFormatOptions): string {
         let result = '';
+
+        this.doFormat(format, options, (token: string, formattedValue: string) => {
+            result += formattedValue;
+        }, (token) => {
+            result += token;
+        });
+
+        return result;
+    }
+
+    public formatToParts(format: string, options: DateTimeFormatOptions, editableTokens?: string): DateTimePart[] {
+        const editableTokenRegex: RegExp | undefined = editableTokens ? new RegExp(`^[${editableTokens}]+$`) : undefined;
+        const result: DateTimePart[] = [];
+
+        this.doFormat(format, options, (token: string, formattedValue: string) => {
+            result.push({
+                token: token,
+                value: formattedValue,
+                editable: editableTokenRegex ? editableTokenRegex.test(token) : false
+            });
+        }, (token) => {
+            result.push({
+                token: token,
+                value: token,
+                editable: false
+            });
+        });
+
+        return result;
+    }
+
+    public static of(instance: moment.Moment): DateTime {
+        return new MomentDateTime(instance);
+    }
+
+    public static ofUnixTime(unixTime: number): DateTime {
+        return new MomentDateTime(moment.unix(unixTime));
+    }
+
+    public static ofFullDateTime(year: number, month: number, day: number, hour: number, minute: number, second: number, millisecond: number): DateTime {
+        return new MomentDateTime(moment().set({ year: year, month: month - 1, date: day, hour: hour, minute: minute, second: second, millisecond: millisecond }));
+    }
+
+    public static now(): DateTime {
+        return new MomentDateTime(moment());
+    }
+
+    private doFormat(format: string, options: DateTimeFormatOptions, matchedFunc: (token: string, formattedValue: string) => void, unmatchedFunc: (token: string) => void): void {
         let i = 0;
 
         while (i < format.length) {
@@ -390,7 +454,7 @@ class MomentDateTime implements DateTime {
                         }
                     }
 
-                    result += formattedValue;
+                    matchedFunc(token, formattedValue);
                     i += len;
                     matched = true;
                     break;
@@ -398,28 +462,10 @@ class MomentDateTime implements DateTime {
             }
 
             if (!matched) {
-                result += format[i];
+                unmatchedFunc(format[i] as string);
                 i++;
             }
         }
-
-        return result;
-    }
-
-    public static of(instance: moment.Moment): DateTime {
-        return new MomentDateTime(instance);
-    }
-
-    public static ofUnixTime(unixTime: number): DateTime {
-        return new MomentDateTime(moment.unix(unixTime));
-    }
-
-    public static ofFullDateTime(year: number, month: number, day: number, hour: number, minute: number, second: number, millisecond: number): DateTime {
-        return new MomentDateTime(moment().set({ year: year, month: month - 1, date: day, hour: hour, minute: minute, second: second, millisecond: millisecond }));
-    }
-
-    public static now(): DateTime {
-        return new MomentDateTime(moment());
     }
 
     private getChineseDateInfo(localeData: ChineseCalendarLocaleData): ChineseYearMonthDayInfo | undefined {
@@ -467,8 +513,50 @@ class MomentDateTime implements DateTime {
     }
 }
 
-export function getAllowedYearRange(): [number, number] {
-    return [2000, moment().year() + 1];
+export function getAllowedGregorianYearRange(): [number, number] {
+    return [2000, moment().year() + 5];
+}
+
+export function isAllowedYear(year: number, calendarType: CalendarType): boolean {
+    const [minYear, maxYear] = getAllowedGregorianYearRange();
+
+    if (calendarType === CalendarType.Gregorian) {
+        return year >= minYear && year <= maxYear;
+    } else if (calendarType === CalendarType.Buddhist) {
+        year = buddhistYearToGregorianYear(year);
+        return year >= minYear && year <= maxYear;
+    } else if (calendarType === CalendarType.Persian) {
+        const minPersianYear = toJalaali(minYear, 1, 1).jy;
+        const maxPersianYear = toJalaali(maxYear, 12, 31).jy;
+        return year >= minPersianYear && year <= maxPersianYear;
+    } else {
+        return false;
+    }
+}
+
+export function isAllowedMonth1Base(dateTime: DateTime, month1base: number, calendarType: CalendarType): boolean {
+    if (calendarType === CalendarType.Gregorian) {
+        return month1base >= 1 && month1base <= 12;
+    } else if (calendarType === CalendarType.Buddhist) {
+        return month1base >= 1 && month1base <= 12;
+    } else if (calendarType === CalendarType.Persian) {
+        return month1base >= 1 && month1base <= 12;
+    } else {
+        return false;
+    }
+}
+
+export function isAllowedDayOfMonth(dateTime: DateTime, dayOfMonth: number, calendarType: CalendarType): boolean {
+    if (calendarType === CalendarType.Gregorian) {
+        return dayOfMonth >= 1 && dayOfMonth <= dateTime.getMaxDayOfGregorianCalendarMonth();
+    } else if (calendarType === CalendarType.Buddhist) {
+        return dayOfMonth >= 1 && dayOfMonth <= dateTime.getMaxDayOfGregorianCalendarMonth();
+    } else if (calendarType === CalendarType.Persian) {
+        const persianDate = toJalaali(dateTime.getGregorianCalendarYear(), dateTime.getGregorianCalendarMonth(), dateTime.getGregorianCalendarDay());
+        return dayOfMonth >= 1 && dayOfMonth <= jalaaliMonthLength(persianDate.jy, persianDate.jm);
+    } else {
+        return false;
+    }
 }
 
 export function isYear0BasedMonthValid(year: number, month0base: number): boolean {
@@ -477,6 +565,14 @@ export function isYear0BasedMonthValid(year: number, month0base: number): boolea
     }
 
     return year > 0 && month0base >= 0 && month0base <= 11;
+}
+
+export function isYear1BasedMonthValid(year: number, month1base: number): boolean {
+    if (!isNumber(year) || !isNumber(month1base)) {
+        return false;
+    }
+
+    return year > 0 && month1base >= 1 && month1base <= 12;
 }
 
 export function getYear0BasedMonthObjectFromUnixTime(unixTime: number): Year0BasedMonth {
@@ -509,6 +605,30 @@ export function getYear0BasedMonthObjectFromString(yearMonth: TextualYearMonth |
     return {
         year: year,
         month0base: month0base
+    };
+}
+
+export function getYear1BasedMonthObjectFromString(yearMonth: TextualYearMonth | ''): Year1BasedMonth | null {
+    if (!isString(yearMonth)) {
+        return null;
+    }
+
+    const items = yearMonth.split('-');
+
+    if (items.length !== 2) {
+        return null;
+    }
+
+    const year = parseInt(items[0] as string);
+    const month1base = parseInt(items[1] as string);
+
+    if (!isYear1BasedMonthValid(year, month1base)) {
+        return null;
+    }
+
+    return {
+        year: year,
+        month1base: month1base
     };
 }
 
@@ -683,6 +803,10 @@ export function formatDateTime(dateTime: DateTime, format: string, options: Date
     return dateTime.format(format, options);
 }
 
+export function formatDateTimeToParts(dateTime: DateTime, format: string, options: DateTimeFormatOptions, editableTokens?: string): DateTimePart[] {
+    return dateTime.formatToParts(format, options, editableTokens);
+}
+
 export function formatUnixTime(unixTime: number, format: string, options: DateTimeFormatOptions): string {
     return parseDateTimeFromUnixTime(unixTime).format(format, options);
 }
@@ -768,9 +892,9 @@ export function getUnixTimeAfterUnixTime(unixTime: number, amount: number, unit:
 }
 
 export function getDayDifference(yearMonthDay1: YearMonthDay, yearMonthDay2: YearMonthDay): number {
-    const date1 = moment().set({ year: yearMonthDay1.year, month: yearMonthDay1.month - 1, date: yearMonthDay1.day, hour: 0, minute: 0, second: 0, millisecond: 0 });
-    const date2 = moment().set({ year: yearMonthDay2.year, month: yearMonthDay2.month - 1, date: yearMonthDay2.day, hour: 0, minute: 0, second: 0, millisecond: 0 });
-    return date2.diff(date1, 'days');
+    const date1 = MomentDateTime.ofFullDateTime(yearMonthDay1.year, yearMonthDay1.month, yearMonthDay1.day, 0, 0, 0, 0);
+    const date2 = MomentDateTime.ofFullDateTime(yearMonthDay2.year, yearMonthDay2.month, yearMonthDay2.day, 0, 0, 0, 0);
+    return date1.getDayDifference(date2);
 }
 
 export function getTimeDifferenceHoursAndMinutes(timeDifferenceInMinutes: number): TimeDifference {
@@ -1144,17 +1268,20 @@ export function getAllBillingCyclesStartAndEndUnixTimes(startUnixTime: number, e
     while (unixTime <= endUnixTime) {
         const currentDateTime = parseDateTimeFromUnixTime(unixTime);
         let currentBillingCycleMinDateTime: DateTime;
+        let currentBillingCycleMaxDateTime: DateTime;
 
         if (currentDateTime.getGregorianCalendarDay() > statementDate) {
             const currentMonthMinDateTime = getMonthFirstDateTimeBySpecifiedUnixTime(unixTime);
+            const nextMonthMinDateTime = currentMonthMinDateTime.add(1, 'months');
             currentBillingCycleMinDateTime = currentMonthMinDateTime.add(statementDate, 'days');
+            currentBillingCycleMaxDateTime = nextMonthMinDateTime.add(statementDate, 'days').subtract(1, 'seconds');
         } else {
             const currentMonthMinDateTime = getMonthFirstDateTimeBySpecifiedUnixTime(unixTime);
             const previousMonthMinDateTime = currentMonthMinDateTime.add(-1, 'months');
             currentBillingCycleMinDateTime = previousMonthMinDateTime.add(statementDate, 'days');
+            currentBillingCycleMaxDateTime = currentMonthMinDateTime.add(statementDate, 'days').subtract(1, 'seconds');
         }
 
-        const currentBillingCycleMaxDateTime = currentBillingCycleMinDateTime.add(1, 'months').subtract(1, 'seconds');
         const yearMonth: Year0BasedMonth = {
             year: currentBillingCycleMaxDateTime.getGregorianCalendarYear(),
             month0base: currentBillingCycleMaxDateTime.getGregorianCalendarMonth() - 1
@@ -1412,6 +1539,9 @@ export function getDateRangeByDateType(dateType: number | undefined, firstDayOfW
     } else if (dateType === DateRange.RecentFiveYears.type) { // Recent 5 years
         maxTime = getThisYearLastUnixTime();
         minTime = getUnixTimeBeforeUnixTime(getThisYearFirstUnixTime(), 4, 'years');
+    } else if (dateType === DateRange.RecentTenYears.type) { // Recent 5 years
+        maxTime = getThisYearLastUnixTime();
+        minTime = getUnixTimeBeforeUnixTime(getThisYearFirstUnixTime(), 9, 'years');
     } else {
         return null;
     }
@@ -1582,7 +1712,66 @@ export function getFullMonthDateRange(minTime: number, maxTime: number, firstDay
     return dateRange;
 }
 
-export function getCombinedDateAndTimeValues(date: Date, numeralSystem: NumeralSystem, hour: string, minute: string, second: string, meridiemIndicator: string, is24Hour: boolean): Date {
+export function getCombinedDateTimeWithYear(date: Date, numeralSystem: NumeralSystem, calendarType: CalendarType, year: number): Date {
+    const newDateTime = new Date(date.valueOf());
+
+    if (calendarType === CalendarType.Gregorian) {
+        newDateTime.setDate(1);
+        newDateTime.setFullYear(year);
+        newDateTime.setDate(Math.min(date.getDate(), new Date(year, date.getMonth() + 1, 0).getDate()));
+    } if (calendarType === CalendarType.Buddhist) {
+        const gregorianYear = buddhistYearToGregorianYear(year);
+        newDateTime.setDate(1);
+        newDateTime.setFullYear(gregorianYear);
+        newDateTime.setDate(Math.min(date.getDate(), new Date(gregorianYear, date.getMonth() + 1, 0).getDate()));
+    } else if (calendarType === CalendarType.Persian) {
+        const persianDate = toJalaali(date.getFullYear(), date.getMonth() + 1, date.getDate());
+        const day = Math.min(persianDate.jd, jalaaliMonthLength(year, persianDate.jm));
+        const gregorianDate = toGregorian(year, persianDate.jm, day);
+        newDateTime.setFullYear(gregorianDate.gy, gregorianDate.gm - 1, gregorianDate.gd);
+    }
+
+    return newDateTime;
+}
+
+export function getCombinedDateTimeWithMonth(date: Date, numeralSystem: NumeralSystem, calendarType: CalendarType, month1Base: number): Date {
+    const newDateTime = new Date(date.valueOf());
+
+    if (calendarType === CalendarType.Gregorian) {
+        newDateTime.setDate(1);
+        newDateTime.setMonth(month1Base - 1);
+        newDateTime.setDate(Math.min(date.getDate(), new Date(date.getFullYear(), month1Base, 0).getDate()));
+    } else if (calendarType === CalendarType.Buddhist) {
+        newDateTime.setDate(1);
+        newDateTime.setMonth(month1Base - 1);
+        newDateTime.setDate(Math.min(date.getDate(), new Date(date.getFullYear(), month1Base, 0).getDate()));
+    } else if (calendarType === CalendarType.Persian) {
+        const persianDate = toJalaali(date.getFullYear(), date.getMonth() + 1, date.getDate());
+        const day = Math.min(persianDate.jd, jalaaliMonthLength(persianDate.jy, month1Base));
+        const gregorianDate = toGregorian(persianDate.jy, month1Base, day);
+        newDateTime.setFullYear(gregorianDate.gy, gregorianDate.gm - 1, gregorianDate.gd);
+    }
+
+    return newDateTime;
+}
+
+export function getCombinedDateTimeWithDay(date: Date, numeralSystem: NumeralSystem, calendarType: CalendarType, dayOfMonth: number): Date {
+    const newDateTime = new Date(date.valueOf());
+
+    if (calendarType === CalendarType.Gregorian) {
+        newDateTime.setDate(dayOfMonth);
+    } else if (calendarType === CalendarType.Buddhist) {
+        newDateTime.setDate(dayOfMonth);
+    } else if (calendarType === CalendarType.Persian) {
+        const persianDate = toJalaali(date.getFullYear(), date.getMonth() + 1, date.getDate());
+        const gregorianDate = toGregorian(persianDate.jy, persianDate.jm, dayOfMonth);
+        newDateTime.setFullYear(gregorianDate.gy, gregorianDate.gm - 1, gregorianDate.gd);
+    }
+
+    return newDateTime;
+}
+
+export function getCombinedDateWithTimeValues(date: Date, numeralSystem: NumeralSystem, hour: string, minute: string, second: string, meridiemIndicator: string, is24Hour: boolean): Date {
     const newDateTime = new Date(date.valueOf());
     let hours = numeralSystem.parseInt(hour);
     const minutes = numeralSystem.parseInt(minute);
@@ -1801,3 +1990,31 @@ export function getFiscalYearTimeRangeFromYear(year: number, fiscalYearStartValu
     };
 }
 
+export function generateCalendarGridData(startUnixTime: number, endUnixTime: number, firstDayOfWeek: WeekDayValue): CalendarGridData {
+    const startDate = parseDateTimeFromUnixTime(startUnixTime);
+    const endDate = parseDateTimeFromUnixTime(endUnixTime);
+    const offset = startDate.getWeekDay().getDisplayOrder(firstDayOfWeek);
+    const dayCount = startDate.getDayDifference(endDate) + 1;
+    const weekCount = Math.ceil((offset + dayCount) / 7);
+    const weeks: number[] = [];
+    const datePositions: Record<string, [number, number]> = {};
+    const data: [number, number, number][] = [];
+
+    for (let week = 0; week < weekCount; week++) {
+        weeks.push(week);
+    }
+
+    for (let index = 0; index < dayCount; index++) {
+        const date = startDate.add(index, 'days').getGregorianCalendarYearDashMonthDashDay();
+        const week = Math.floor((offset + index) / 7);
+        const day = (offset + index) % 7;
+        datePositions[date] = [week, day];
+        data.push([week, day, 0]);
+    }
+
+    return {
+        weeks: weeks,
+        datePositions: datePositions,
+        data: data
+    };
+}

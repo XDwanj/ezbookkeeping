@@ -13,9 +13,13 @@ import {
 } from '@/core/base.ts';
 
 import {
-    type LanguageMessages,
     type LanguageInfo,
-    type LanguageOption,
+    type LanguageMessages,
+    type LanguageMessagesCacheEntry,
+    type LanguageOption
+} from '@/core/language.ts';
+
+import {
     DEFAULT_LANGUAGE,
     DEFAULT_LANGUAGE_CONTENT,
     ALL_LANGUAGES
@@ -229,6 +233,7 @@ import {
     formatGregorianCalendarYearDashMonthDashDay,
     formatGregorianCalendarMonthDashDay,
     formatDateTime,
+    formatDateTimeToParts,
     formatUnixTime,
     getBrowserTimezoneOffset,
     getBrowserTimezoneOffsetMinutes,
@@ -268,6 +273,7 @@ import {
     formatNumber,
     formatBigDecimal,
     formatPercent,
+    formatHiddenPercent,
     formatExchangeRateAmount,
     getAdaptiveDisplayAmountRate
 } from '@/lib/numeral.ts';
@@ -288,7 +294,8 @@ import {
 } from '@/lib/account.ts';
 
 import {
-    getLanguageMessagesCache,
+    getAllLanguageMessagesCache,
+    getLanguageMessagesFromCacheEntries,
     setLanguageMessagesCache,
     getSessionCurrentLanguageKey,
     setSessionCurrentLanguageKey,
@@ -323,16 +330,17 @@ export interface LocalizedError {
 
 const availableLanguageMessages: Record<string, LanguageMessages> = (function (): Record<string, LanguageMessages> {
     const ret: Record<string, LanguageMessages> = {};
+    const cachedLanguageMessages: LanguageMessagesCacheEntry[] = getAllLanguageMessagesCache();
 
     for (const languageKey of keys(ALL_LANGUAGES)) {
         if (languageKey === DEFAULT_LANGUAGE) {
             ret[DEFAULT_LANGUAGE] = DEFAULT_LANGUAGE_CONTENT;
         } else {
             try {
-                const languageMessages = getLanguageMessagesCache(languageKey);
+                const languageMessages: LanguageMessages | undefined = getLanguageMessagesFromCacheEntries(languageKey, cachedLanguageMessages);
 
                 if (languageMessages) {
-                    ret[languageKey] = JSON.parse(languageMessages);
+                    ret[languageKey] = languageMessages;
                 }
             } catch (ex) {
                 logger.warn(`failed to load cached language messages for ${languageKey}`, ex);
@@ -349,7 +357,7 @@ const loadedLanguages: Record<string, boolean> = {
 const allLanguageActualRtlSetting = reactive<Record<string, boolean>>({});
 const previewedLanguages = reactive<Record<string, boolean>>({});
 
-function parseLanguageMessages(json: string): LanguageMessages {
+function parsePreviewLanguageMessages(json: string): LanguageMessages {
     const value: unknown = JSON.parse(json.replace(/^\uFEFF/, ''));
 
     function validate(value: unknown, path: string): asserts value is LanguageMessages {
@@ -396,7 +404,7 @@ export function getI18nOptions(): I18nOptions {
 
                 if (preview && preview.data && preview.textDirection) {
                     try {
-                        messages[languageKey] = parseLanguageMessages(preview.data);
+                        messages[languageKey] = parsePreviewLanguageMessages(preview.data);
                         allLanguageActualRtlSetting[languageKey] = preview.textDirection === TextDirection.RTL;
                         previewedLanguages[languageKey] = true;
                     } catch (ex) {
@@ -413,7 +421,7 @@ export function getI18nOptions(): I18nOptions {
 export function getRtlLocales(): Record<string, boolean> {
     for (const [languageKey, languageInfo] of entries(ALL_LANGUAGES)) {
         if (!isDefined(allLanguageActualRtlSetting[languageKey])) {
-            allLanguageActualRtlSetting[languageKey] = languageInfo.textDirection === 'rtl';
+            allLanguageActualRtlSetting[languageKey] = languageInfo.textDirection === TextDirection.RTL;
         }
     }
 
@@ -864,7 +872,12 @@ export function useI18n() {
         return ret;
     }
 
-    function getAllMonthNames(type: string): string[] {
+    function getAllMonthNames(type: string, calendarType?: CalendarType): string[] {
+        if (calendarType === CalendarType.Persian) {
+            const localeData = getPersianCalendarLocaleData();
+            return type === 'short' ? localeData.monthShortNames : localeData.monthNames;
+        }
+
         const ret = [];
         const allMonths = Month.values();
 
@@ -1133,6 +1146,31 @@ export function useI18n() {
         return textArray.join(separator);
     }
 
+    function formatPlural(key: string, value: number, numeralSystem?: NumeralSystem, digitGrouping?: DigitGroupingType, precision?: number): string {
+        const pluralRules = new Intl.PluralRules(getCurrentLanguageTag(), {
+            type: 'cardinal',
+            maximumSignificantDigits: 21
+        });
+        const category = pluralRules.select(value);
+        let pluralType: string = 'other';
+
+        if (category === 'zero' || category === 'one' || category === 'two' || category === 'few' || category === 'many' || category === 'other') {
+            pluralType = category;
+        }
+
+        return t(`format.plural.${key}.${pluralType}`, {
+            n: getFormattedNumber(value, numeralSystem, digitGrouping, precision)
+        });
+    }
+
+    function formatDateRangeName(dateRange: DateRange): string {
+        if (dateRange.name.startsWith('format.plural.') && isNumber(dateRange.nameParam)) {
+            return formatPlural(dateRange.name.substring('format.plural.'.length), dateRange.nameParam);
+        }
+
+        return t(dateRange.name);
+    }
+
     function formatRange(start: string, end: string): string {
         return t('format.misc.startEndRange', { start: start, end: end });
     }
@@ -1185,12 +1223,7 @@ export function useI18n() {
 
     function getCurrentLanguageTextDirection(): TextDirection {
         const currentLanguageInfo = getCurrentLanguageInfo();
-
-        if (currentLanguageInfo.textDirection === 'rtl') {
-            return TextDirection.RTL;
-        } else {
-            return TextDirection.LTR;
-        }
+        return currentLanguageInfo.textDirection;
     }
 
     function getCurrentLanguageMessagesJson(): string {
@@ -1284,12 +1317,12 @@ export function useI18n() {
         return localizedMeridiemIndicatorNames;
     }
 
-    function getAllLongMonthNames(): string[] {
-        return getAllMonthNames('long');
+    function getAllLongMonthNames(calendarType?: CalendarType): string[] {
+        return getAllMonthNames('long', calendarType);
     }
 
-    function getAllShortMonthNames(): string[] {
-        return getAllMonthNames('short');
+    function getAllShortMonthNames(calendarType?: CalendarType): string[] {
+        return getAllMonthNames('short', calendarType);
     }
 
     function getAllLongWeekdayNames(): string[] {
@@ -1432,7 +1465,7 @@ export function useI18n() {
 
             ret.push({
                 type: dateRange.type,
-                displayName: t(dateRange.name),
+                displayName: formatDateRangeName(dateRange),
                 isBillingCycle: dateRange.isBillingCycle,
                 isUserCustomRange: dateRange.isUserCustomRange
             });
@@ -1495,7 +1528,7 @@ export function useI18n() {
                 utcOffset: utcOffset,
                 utcOffsetMinutes: getTimezoneOffsetMinutes(unixTime, timezoneInfo.timezoneName),
                 displayName: displayName,
-                displayNameWithUtcOffset: `(UTC${utcOffset}) ${displayName}`
+                displayNameWithUtcOffset: `${formatTimezoneUtcOffset(utcOffset, true)} ${displayName}`
             });
         }
 
@@ -1507,7 +1540,7 @@ export function useI18n() {
                 utcOffset: defaultTimezoneOffset,
                 utcOffsetMinutes: defaultTimezoneOffsetMinutes,
                 displayName: defaultDisplayName,
-                displayNameWithUtcOffset: `(UTC${defaultTimezoneOffset}) ${defaultDisplayName}`
+                displayNameWithUtcOffset: `${formatTimezoneUtcOffset(defaultTimezoneOffset, true)} ${defaultDisplayName}`
             });
         }
 
@@ -1532,7 +1565,7 @@ export function useI18n() {
         return [
             {
                 type: TimezoneTypeForStatistics.ApplicationTimezone.type,
-                displayName: t(TimezoneTypeForStatistics.ApplicationTimezone.name) + ` (UTC${currentTimezoneOffset})`
+                displayName: t(TimezoneTypeForStatistics.ApplicationTimezone.name) + ' ' + formatTimezoneUtcOffset(currentTimezoneOffset, true)
             },
             {
                 type: TimezoneTypeForStatistics.TransactionTimezone.type,
@@ -1895,7 +1928,7 @@ export function useI18n() {
         const languageInfo = ALL_LANGUAGES[languageKey];
 
         if (languageInfo && previewedLanguages[languageKey]) {
-            return { ...languageInfo, textDirection: allLanguageActualRtlSetting[languageKey] ? 'rtl' : 'ltr' };
+            return { ...languageInfo, textDirection: allLanguageActualRtlSetting[languageKey] ? TextDirection.RTL : TextDirection.LTR };
         }
 
         return languageInfo;
@@ -1910,7 +1943,10 @@ export function useI18n() {
     }
 
     function getMonthdayOrdinal(monthDay: number): string {
-        return t(`datetime.monthDayOrdinal.${monthDay}`);
+        const numeralSystem = getCurrentNumeralSystemType();
+        return t(`datetime.monthDayOrdinal.${monthDay}`, {
+            day: numeralSystem.formatNumber(monthDay)
+        });
     }
 
     function getMonthdayShortName(monthDay: number): string {
@@ -2261,7 +2297,7 @@ export function useI18n() {
 
     function formatDateRange(dateType: number, startTime: number, endTime: number): string {
         if (dateType === DateRange.All.type) {
-            return t(DateRange.All.name);
+            return formatDateRangeName(DateRange.All);
         }
 
         const allDateRanges = DateRange.values();
@@ -2271,7 +2307,7 @@ export function useI18n() {
 
         for (const dateRange of allDateRanges) {
             if (dateRange && dateRange.type !== DateRange.Custom.type && dateRange.type === dateType && dateRange.name) {
-                return t(dateRange.name);
+                return formatDateRangeName(dateRange);
             }
         }
 
@@ -2306,6 +2342,16 @@ export function useI18n() {
         }
 
         return formatRange(displayStartTime, displayEndTime);
+    }
+
+    function formatTimezoneUtcOffset(utcOffset: string, withParentheses?: boolean): string {
+        const isRtl = getCurrentLanguageTextDirection() === TextDirection.RTL;
+        const numeralSystem = getCurrentNumeralSystemType();
+        const displayOffset = numeralSystem.replaceWesternArabicDigitsToLocalizedDigits(utcOffset);
+        const displayText = withParentheses ? `(UTC${displayOffset})` : `UTC${displayOffset}`;
+
+        // Keep the UTC label, sign and digits together in right-to-left text.
+        return isRtl ? `\u2066${displayText}\u2069` : displayText;
     }
 
     function getTimezoneDifferenceDisplayText(unixTime: number, utcOffset: number): string {
@@ -2523,7 +2569,8 @@ export function useI18n() {
             }
         }
 
-        return formatNumber(value, numberFormatOptions, precision) + ' ' + displayUnit;
+        const displayText = formatNumber(value, numberFormatOptions, precision) + ' ' + displayUnit;
+        return getCurrentLanguageTextDirection() === TextDirection.RTL ? `\u2066${displayText}\u2069` : displayText;
     }
 
     function getFormattedExchangeRateAmount(value: BigDecimal, numeralSystem?: NumeralSystem): string {
@@ -2799,20 +2846,13 @@ function parse(row, index) {
     }
 
     function loadLanguageMessages(languageKey: string, languageInfo: LanguageInfo): Promise<LanguageMessages> {
+        const cachedLanguageMessages: LanguageMessagesCacheEntry[] = getAllLanguageMessagesCache();
         const isLoaded = loadedLanguages[languageKey];
         const needReload = !isLoaded;
         let messages = availableLanguageMessages[languageKey];
 
         if (!messages) {
-            const cachedMessages = getLanguageMessagesCache(languageKey);
-
-            if (cachedMessages) {
-                try {
-                    messages = parseLanguageMessages(cachedMessages);
-                } catch (ex) {
-                    logger.warn(`failed to parse cached language messages for ${languageKey}`, ex);
-                }
-            }
+            messages = getLanguageMessagesFromCacheEntries(languageKey, cachedLanguageMessages);
         }
 
         if (messages) {
@@ -2828,7 +2868,7 @@ function parse(row, index) {
                     }
 
                     availableLanguageMessages[languageKey] = messages;
-                    setLanguageMessagesCache(languageKey, JSON.stringify(messages));
+                    setLanguageMessagesCache(languageKey, messages);
                     loadedLanguages[languageKey] = true;
                 }).catch(ex => {
                     logger.warn(`failed to load language resources for ${languageKey}`, ex);
@@ -2854,7 +2894,7 @@ function parse(row, index) {
                 }
 
                 availableLanguageMessages[languageKey] = messages;
-                setLanguageMessagesCache(languageKey, JSON.stringify(messages));
+                setLanguageMessagesCache(languageKey, messages);
                 loadedLanguages[languageKey] = true;
                 resolve(messages);
             }).catch(ex => {
@@ -2917,16 +2957,16 @@ function parse(row, index) {
         return localeDefaultSettings;
     }
 
-    function applyTextDirection(textDirection: 'ltr' | 'rtl'): void {
+    function applyTextDirection(textDirection: TextDirection): void {
         if (document.querySelector('html')?.getAttribute('data-dir-mode') === 'static') {
-            if (textDirection === 'ltr') {
+            if (textDirection === TextDirection.LTR) {
                 if (location.search.includes('rtl')) {
                     const url = new URL(window.location.href);
                     url.search = '';
                     url.hash = '#/';
                     window.location.replace(url.toString());
                 }
-            } else if (textDirection === 'rtl') {
+            } else if (textDirection === TextDirection.RTL) {
                 if (!location.search.includes('rtl')) {
                     const url = new URL(window.location.href);
                     url.searchParams.set('rtl', '');
@@ -2935,9 +2975,9 @@ function parse(row, index) {
                 }
             }
         } else {
-            if (textDirection === 'ltr') {
+            if (textDirection === TextDirection.LTR) {
                 document.querySelector('html')?.removeAttribute('dir');
-            } else if (textDirection === 'rtl') {
+            } else if (textDirection === TextDirection.RTL) {
                 document.querySelector('html')?.setAttribute('dir', 'rtl');
             }
         }
@@ -2949,7 +2989,7 @@ function parse(row, index) {
 
     function previewLanguage(json: string, textDirection: TextDirection): void {
         const languageKey = locale.value;
-        const messages: LanguageMessages = parseLanguageMessages(json);
+        const messages: LanguageMessages = parsePreviewLanguageMessages(json);
         setSessionLanguagePreview(languageKey, {
             data: json,
             textDirection: textDirection
@@ -2975,7 +3015,7 @@ function parse(row, index) {
             loadLanguageMessages(languageKey, languageInfo).then(messages => {
                 setSessionLanguagePreview(languageKey, null);
                 setLocaleMessage(languageKey, messages);
-                allLanguageActualRtlSetting[languageKey] = languageInfo.textDirection === 'rtl';
+                allLanguageActualRtlSetting[languageKey] = languageInfo.textDirection === TextDirection.RTL;
                 delete previewedLanguages[languageKey];
 
                 settingsStore.updateLocalizedDefaultSettings(applyLanguage(languageKey, true));
@@ -3027,6 +3067,8 @@ function parse(row, index) {
         ti: translateIf,
         te: translateError,
         joinMultiText,
+        formatPlural,
+        formatDateRangeName,
         formatRange,
         formatTypeAndNames,
         getServerMultiLanguageConfigContent,
@@ -3149,6 +3191,7 @@ function parse(row, index) {
         // format date time (by date display type) functions
         parseDateTimeFromLongDateTime: (dateTime: string) => parseDateTimeFromString(dateTime, getLocalizedLongDateFormat() + ' ' + getLocalizedLongTimeFormat()),
         parseDateTimeFromShortDateTime: (dateTime: string) => parseDateTimeFromString(dateTime, getLocalizedShortDateFormat() + ' ' + getLocalizedShortTimeFormat()),
+        formatDateTimeToLongDateTimeParts: (dateTime: DateTime, editableTokens?: string) => formatDateTimeToParts(dateTime, getLocalizedLongDateFormat() + ' ' + getLocalizedLongTimeFormat(), getDateTimeFormatOptions(), editableTokens),
         formatDateTimeToLongDateTime: (dateTime: DateTime) => formatDateTime(dateTime, getLocalizedLongDateFormat() + ' ' + getLocalizedLongTimeFormat(), getDateTimeFormatOptions()),
         formatDateTimeToShortDateTime: (dateTime: DateTime) => formatDateTime(dateTime, getLocalizedShortDateFormat() + ' ' + getLocalizedShortTimeFormat(), getDateTimeFormatOptions()),
         formatDateTimeToLongDate: (dateTime: DateTime) => formatDateTime(dateTime, getLocalizedLongDateFormat(), getDateTimeFormatOptions()),
@@ -3175,6 +3218,7 @@ function parse(row, index) {
         formatDateTimeToGregorianDefaultDateTime: (dateTime: DateTime) => formatDateTime(dateTime, KnownDateTimeFormat.DefaultDateTime.format, getDateTimeFormatOptions({ numeralSystem: NumeralSystem.WesternArabicNumerals, calendarType: CalendarType.Gregorian })),
         // other format date time functions
         formatDateRange,
+        formatTimezoneUtcOffset,
         getTimezoneDifferenceDisplayText,
         getCalendarAlternateDates,
         getCalendarAlternateDate,
@@ -3196,6 +3240,7 @@ function parse(row, index) {
         formatNumberToWesternArabicNumeralsWithoutDigitGrouping: (value: number, precision?: number) => getFormattedNumber(value, NumeralSystem.WesternArabicNumerals, DigitGroupingType.None, precision),
         formatPercentToLocalizedNumerals: (value: number, precision: number, lowPrecisionValue: string) => getFormattedPercentValue(value, precision, lowPrecisionValue),
         formatPercentToWesternArabicNumerals: (value: number, precision: number, lowPrecisionValue: string) => getFormattedPercentValue(value, precision, lowPrecisionValue, NumeralSystem.WesternArabicNumerals),
+        formatHiddenPercentToLocalizedNumerals: () => formatHiddenPercent(getCurrentNumeralSystemType()),
         formatChartValueToLocalizedNumerals: getFormattedChartValue,
         formatVolumeToLocalizedNumerals: getFormattedVolume,
         formatExchangeRateAmountToWesternArabicNumerals: (value: BigDecimal) => getFormattedExchangeRateAmount(value, NumeralSystem.WesternArabicNumerals),

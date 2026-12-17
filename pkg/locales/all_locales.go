@@ -6,6 +6,9 @@ var DefaultLanguage = en
 // AllLanguages represents all the supported language
 // To add new languages, please refer to https://ezbookkeeping.mayswind.net/translating
 var AllLanguages = map[string]*LocaleInfo{
+	"ar": {
+		Content: ar,
+	},
 	"de": {
 		Content: de,
 	},
@@ -24,6 +27,9 @@ var AllLanguages = map[string]*LocaleInfo{
 	"hi": {
 		Content: hi,
 	},
+	"id": {
+		Content: id,
+	},
 	"it": {
 		Content: it,
 	},
@@ -41,7 +47,10 @@ var AllLanguages = map[string]*LocaleInfo{
 	},
 	"pl": {
 		Content: pl,
-	},	
+	},
+	"pt": {
+		Content: pt,
+	},
 	"pt-BR": {
 		Content: ptBR,
 	},

@@ -1,5 +1,5 @@
 <template>
-    <f7-segmented round class="add-transaction-button-group margin-horizontal" v-if="hasTransactionAddMenuItems">
+    <f7-segmented round class="add-transaction-button-group margin-horizontal" v-if="showDropdownMenu && hasTransactionAddMenuItems">
         <f7-button round large fill :icon-f7="finalDefaultActionIcon" :text="finalDefaultActionText" :style="buttonStyle"
                    @click="executeDefaultAction" />
         <f7-button round large fill class="add-transaction-menu-button" icon-f7="chevron_down"
@@ -8,7 +8,7 @@
                    :aria-label="tt('More')"/>
     </f7-segmented>
 
-    <f7-segmented round class="add-transaction-button-group margin-horizontal" v-else-if="!hasTransactionAddMenuItems" >
+    <f7-segmented round class="add-transaction-button-group margin-horizontal" v-else-if="!showDropdownMenu || !hasTransactionAddMenuItems" >
         <f7-button round large fill :icon-f7="finalDefaultActionIcon" :text="finalDefaultActionText" :style="buttonStyle"
                    @click="executeDefaultAction" />
     </f7-segmented>
@@ -41,7 +41,7 @@
             </f7-list-item>
             <f7-list-item popover-close link="#" :key="template.id" :title="template.name"
                           @click="emit('navigate', MobileOverviewWidgetNavigationType.Url, '/transaction/add?templateId=' + template.id)"
-                          v-for="template in allTransactionTemplates">
+                          v-for="template in finalTransactionTemplates">
                 <template #media>
                     <f7-icon f7="doc_plaintext"></f7-icon>
                 </template>
@@ -59,7 +59,6 @@ import { useEnvironmentsStore } from '@/stores/environment.ts';
 import { useTransactionTemplatesStore } from '@/stores/transactionTemplate.ts';
 
 import type { ColorValue } from '@/core/color.ts';
-import { TemplateType } from '@/core/template.ts';
 import { MobileOverviewWidgetNavigationType, AddTransactionButtonDefaultAction } from '@/core/overview_layout.ts';
 
 import { DEFAULT_MOBILE_ADD_TRANSACTION_BUTTON_BACKGROUND_COLOR } from '@/consts/color.ts';
@@ -74,7 +73,10 @@ import {
 
 const props = defineProps<{
     widgetId: string;
+    title?: string;
     defaultAction?: AddTransactionButtonDefaultAction;
+    templateId?: string;
+    showDropdownMenu: boolean;
     lightBackgroundColor?: ColorValue;
     darkBackgroundColor?: ColorValue;
 }>();
@@ -88,8 +90,13 @@ const { tt } = useI18n();
 const environmentsStore = useEnvironmentsStore();
 const transactionTemplatesStore = useTransactionTemplatesStore();
 
+const allNormalTransactionTemplates = computed<TransactionTemplate[]>(() => transactionTemplatesStore.allVisibleNormalTemplates);
+const defaultTemplate = computed<TransactionTemplate | undefined>(() => transactionTemplatesStore.allNormalTransactionTemplatesMap[props.templateId ?? '']);
+
 const finalDefaultAction = computed<AddTransactionButtonDefaultAction>(() => {
-    if (props.defaultAction === AddTransactionButtonDefaultAction.AIClipboardTextRecognition && isTransactionFromAITextRecognitionEnabled()) {
+    if (props.defaultAction === AddTransactionButtonDefaultAction.AddTransactionFromTemplate && defaultTemplate.value) {
+        return AddTransactionButtonDefaultAction.AddTransactionFromTemplate;
+    } else if (props.defaultAction === AddTransactionButtonDefaultAction.AIClipboardTextRecognition && isTransactionFromAITextRecognitionEnabled()) {
         return AddTransactionButtonDefaultAction.AIClipboardTextRecognition;
     } else if (props.defaultAction === AddTransactionButtonDefaultAction.AIImageRecognition && isTransactionFromAIImageRecognitionEnabled()) {
         return AddTransactionButtonDefaultAction.AIImageRecognition;
@@ -98,10 +105,22 @@ const finalDefaultAction = computed<AddTransactionButtonDefaultAction>(() => {
     return AddTransactionButtonDefaultAction.AddTransaction;
 });
 
-const finalDefaultActionIcon = computed<string>(() => finalDefaultAction.value === AddTransactionButtonDefaultAction.AddTransaction ? 'plus' : 'wand_stars');
+const finalDefaultActionIcon = computed<string>(() => {
+    if (finalDefaultAction.value === AddTransactionButtonDefaultAction.AIClipboardTextRecognition || finalDefaultAction.value === AddTransactionButtonDefaultAction.AIImageRecognition) {
+        return 'wand_stars';
+    }
+
+    return 'plus';
+});
 
 const finalDefaultActionText = computed<string>(() => {
-    if (finalDefaultAction.value === AddTransactionButtonDefaultAction.AIClipboardTextRecognition) {
+    if (props.title) {
+        return props.title;
+    }
+
+    if (finalDefaultAction.value === AddTransactionButtonDefaultAction.AddTransactionFromTemplate && defaultTemplate.value) {
+        return defaultTemplate.value.name;
+    } else if (finalDefaultAction.value === AddTransactionButtonDefaultAction.AIClipboardTextRecognition) {
         return tt('AI Clipboard Text Recognition');
     } else if (finalDefaultAction.value === AddTransactionButtonDefaultAction.AIImageRecognition) {
         return tt('AI Image Recognition');
@@ -110,8 +129,18 @@ const finalDefaultActionText = computed<string>(() => {
     return tt('Add Transaction');
 });
 
+const finalTransactionTemplates = computed<TransactionTemplate[]>(() => {
+    if (finalDefaultAction.value === AddTransactionButtonDefaultAction.AddTransactionFromTemplate && defaultTemplate.value) {
+        return allNormalTransactionTemplates.value.filter((template: TransactionTemplate) => template.id !== defaultTemplate.value?.id);
+    }
+
+    return allNormalTransactionTemplates.value;
+});
+
 function executeDefaultAction(): void {
-    if (finalDefaultAction.value === AddTransactionButtonDefaultAction.AIClipboardTextRecognition) {
+    if (finalDefaultAction.value === AddTransactionButtonDefaultAction.AddTransactionFromTemplate && defaultTemplate.value) {
+        emit('navigate', MobileOverviewWidgetNavigationType.Url, '/transaction/add?templateId=' + defaultTemplate.value.id);
+    } else if (finalDefaultAction.value === AddTransactionButtonDefaultAction.AIClipboardTextRecognition) {
         emit('navigate', MobileOverviewWidgetNavigationType.AIClipboardTextRecognition);
     } else if (finalDefaultAction.value === AddTransactionButtonDefaultAction.AIImageRecognition) {
         emit('navigate', MobileOverviewWidgetNavigationType.AIImageRecognition);
@@ -137,12 +166,7 @@ const buttonStyle = computed<Record<string, string>>((): Record<string, string> 
     };
 });
 
-const allTransactionTemplates = computed<TransactionTemplate[]>(() => {
-    const allTemplates = transactionTemplatesStore.allVisibleTemplates;
-    return allTemplates[TemplateType.Normal.type] || [];
-});
-
-const hasTransactionAddMenuItems = computed<boolean>(() => isTransactionFromAITextRecognitionEnabled() || isTransactionFromAIImageRecognitionEnabled() || (allTransactionTemplates.value && allTransactionTemplates.value.length > 0));
+const hasTransactionAddMenuItems = computed<boolean>(() => isTransactionFromAITextRecognitionEnabled() || isTransactionFromAIImageRecognitionEnabled() || (allNormalTransactionTemplates.value && allNormalTransactionTemplates.value.length > 0));
 </script>
 
 <style>

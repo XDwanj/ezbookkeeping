@@ -20,9 +20,15 @@
         "Bortlesboat",
         "kevin9327",
         "jayhemnani9910",
-        "wavebyrd"
+        "wavebyrd",
+        "yllhwa",
+        "moamen-ui",
+        "dmytro-kaliuzhnyi"
     ],
     "translators": {
+        "ar": [
+            "moamen-ui"
+        ],
         "de": [
             "chrgm",
             "1270o1",
@@ -45,10 +51,14 @@
         "hi": [
             "rahul05ranjan"
         ],
+        "id": [
+            "dwipapap"
+        ],
         "it": [
             "waron97",
             "albanobattistella",
-            "mcagl"
+            "mcagl",
+            "BlackShadow77"
         ],
         "ja": [
             "tkymmm",
@@ -67,9 +77,13 @@
         "pl": [
             "mnowok"
         ],
+        "pt": [
+            "ltfavas"
+        ],
         "pt-BR": [
             "thecodergus",
-            "balaios"
+            "balaios",
+            "alcantaraalexandre"
         ],
         "ro": [
             "gg64nou"
