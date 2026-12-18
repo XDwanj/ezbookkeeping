@@ -25,6 +25,13 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
 
+      # Apply the fork's build tuning only inside this runner's checkout.
+      - name: Apply fork build overlay
+        shell: bash
+        run: |
+          git apply --check --whitespace=error .github/fork/optimized-build.patch
+          git apply --whitespace=error .github/fork/optimized-build.patch
+
       - name: Set build variables
         id: variables
         shell: bash

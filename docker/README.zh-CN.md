@@ -1,6 +1,8 @@
 # Docker / GHCR 部署（fork 仓库）
 
-项目已有 Dockerfile，默认以 `1000:1000` 运行。此配置在仓库根目录提供
+上游 Dockerfile 和此仓库的 Compose 配置默认以 `1000:1000` 运行；
+fork 发布的 GHCR 镜像保留原有镜像默认用户 `0:0`，Compose 会覆盖它。
+此配置在仓库根目录提供
 Docker Compose 部署，并为 fork 增加独立的 GHCR 发布流程；无需配置上游的
 Docker Hub 账号。上游 `Build Snapshot` 自动构建流程已移除，避免每次推送
 重复构建多架构镜像和 Windows/macOS 安装包；版本标签触发的 `Build Release`
@@ -13,18 +15,22 @@ Docker Hub 账号。上游 `Build Snapshot` 自动构建流程已移除，避免
 
 | 触发方式 | 镜像标签 |
 | --- | --- |
-| 推送到 `main`（默认分支） | `latest-snapshot`、`main`、`sha-<短提交号>` |
-| 推送正式版本标签，如 `v1.2.3` | `1.2.3`、`1.2`、`latest`、`sha-<短提交号>` |
-| Actions → Run workflow | 所选分支或版本对应的标签；非默认分支不覆盖 `latest-snapshot` |
+| 推送到 `main`（默认分支） | `latest`、`latest-snapshot`、`main`、`sha-<短提交号>` |
+| 推送正式版本标签，如 `v1.2.3` | `1.2.3`、`1.2`、`sha-<短提交号>` |
+| Actions → Run workflow | 所选分支或版本对应的标签；非默认分支不覆盖 `latest` 或 `latest-snapshot` |
 
 每次构建还会生成北京时间（`Asia/Shanghai`）的时间标签，格式为
 `YYYYMMDDHHmm`（年月日时分），例如 `202610091412`，可通过
 `ghcr.io/xdwanj/ezbookkeeping:202610091412` 拉取指定构建。
 时间取工作流设置构建变量时的时间；同一分钟内重复构建会覆盖同名时间标签。
 
-预发布版本生成对应预发布版本标签、提交标签和时间标签，不覆盖 `latest`。
+`latest` 和 `latest-snapshot` 仅由默认分支的构建更新；正式及预发布版本标签不会覆盖它们。
 镜像仓库名称自动取当前仓库的小写形式：本 fork 为
-`ghcr.io/xdwanj/ezbookkeeping`。构建复用现有 Dockerfile 和 Bake 配置，当前
+`ghcr.io/xdwanj/ezbookkeeping`。仓库中的 `Dockerfile` 和 `build.sh` 保持与上游一致。GHCR 工作流在临时检出中应用
+`.github/fork/optimized-build.patch`，保留依赖分层、Go 构建优化和镜像默认用户。
+若上游构建文件与补丁不兼容，工作流在打包前停止，不发布新镜像。
+更新补丁时应基于新的上游文件重新生成，并用 `git apply --check` 检查。
+构建继续复用上游 Bake 配置，当前
 GHCR 发布仅支持 `linux/amd64`（x86-64），使用 x86 runner 原生编译，不使用
 QEMU，也不构建 ARM 镜像。上游原有的多架构 Bake 目标保持不变。
 
