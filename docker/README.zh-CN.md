@@ -17,7 +17,10 @@ Docker Hub 账号。上游 `Build Snapshot` 自动构建流程已移除，避免
 | --- | --- |
 | 推送到 `main`（默认分支） | `latest`、`latest-snapshot`、`main`、`sha-<短提交号>` |
 | 推送正式版本标签，如 `v1.2.3` | `1.2.3`、`1.2`、`sha-<短提交号>` |
+| 每天北京时间约 09:37 | 同步上游 `main`；有待发布的提交才构建并更新 `latest` / `latest-snapshot` |
 | Actions → Run workflow | 所选分支或版本对应的标签；非默认分支不覆盖 `latest` 或 `latest-snapshot` |
+
+在 Actions 中选择默认分支并勾选 `sync_upstream`，也可手动触发一次同步。自动同步只做普通 Git 合并，不强推。如果有冲突、上游改动了 Actions 配置，或者构建补丁不再适用，任务会停止，不改主分支、不发镜像。合并推送成功但后续构建失败时，`:latest` 仍旧；后续运行会检查是否需要补发。
 
 每次构建还会生成北京时间（`Asia/Shanghai`）的时间标签，格式为
 `YYYYMMDDHHmm`（年月日时分），例如 `202610091412`，可通过
